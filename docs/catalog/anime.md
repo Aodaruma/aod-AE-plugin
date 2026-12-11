@@ -28,6 +28,16 @@
 
 詳細・制限は [Image Bevelの説明](../../plugins/image-bevel/README.md) を参照してください。
 
+## AOD_MinimaxMap
+
+![AOD_MinimaxMap](assets/previews/minimax-map.png)
+
+半径マップの明るさや透明度で、場所ごとに膨張・収縮の幅を変えます。プレビューでは同じ太さの線に対し、左から右へマップを4段階で明るくしています。
+
+- `Operation` と `Radius (px)` で膨張・収縮と最大半径を設定します。
+- `Radius Map`、`Map Channel`、`Invert Map` で参照レイヤー、チャンネル、反転を指定します。
+- `Channels` と `Shape` で対象の色・アルファと処理方向を選べます。
+
 ## AOD_ColorChange
 
 - **分類:** A：アニメ素材
