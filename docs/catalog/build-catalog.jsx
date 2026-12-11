@@ -55,6 +55,7 @@
         { name: "Differential Generate", aod: "AOD_DifferentialGenerate", slug: "differential-generate", category: "A", match: "DifferentialGenerate" },
         { name: "Distance Generate", aod: "AOD_DistanceGenerate", slug: "distance-generate", category: "A", match: "DistanceGenerate" },
         { name: "Eyedropper Mask", aod: "AOD_EyedropperMask", slug: "eyedropper-mask", category: "A", comp: "08 Eyedropper Mask", fresh: true },
+        { name: "Minimax Map", aod: "AOD_MinimaxMap", slug: "minimax-map", category: "A", match: "MinimaxMap", fresh: true },
         { name: "Image Bevel", aod: "AOD_ImageBevel", slug: "image-bevel", category: "A", match: "ImageBevel", fresh: true },
         { name: "Image Relight", aod: "AOD_ImageRelight", slug: "image-relight", category: "A", match: "ImageRelight", fresh: true },
         { name: "Light Wrap", aod: "AOD_LightWrap", slug: "light-wrap", category: "A", comp: "16 Light Wrap" },
@@ -542,6 +543,28 @@
         var name = "CATPREVIEW - " + item.name;
         var comp = app.project.items.addComp(name, 512, 512, 1, 1, 30);
         var layer;
+        if (item.match === "MinimaxMap") {
+            comp.layers.addSolid([0.04, 0.06, 0.1], "Background", 512, 512, 1, 1);
+            var map = app.project.items.addComp("Minimax radius bands", 512, 512, 1, 1, 30);
+            for (var band = 0; band < 4; band++) {
+                var v = band / 3;
+                var strip = map.layers.addSolid([v, v, v], "Radius band", 128, 512, 1, 1);
+                strip.transform.position.setValue([64 + 128 * band, 256]);
+            }
+            var mapLayer = comp.layers.add(map);
+            mapLayer.enabled = false;
+            var strokes = app.project.items.addComp("Minimax source strokes", 512, 512, 1, 1, 30);
+            for (var row = 0; row < 4; row++) {
+                var stroke = strokes.layers.addSolid([0.28, 0.84, 0.94], "Input stroke", 412, 6, 1, 1);
+                stroke.transform.position.setValue([256, 103 + 102 * row]);
+                stroke.transform.rotation.setValue(-12);
+            }
+            layer = comp.layers.add(strokes);
+            var minimax = addEffect(layer, item.match);
+            minimax.property("Radius Map").setValue(mapLayer.index);
+            minimax.property("Radius (px)").setValue(23);
+            return comp;
+        }
         if (item.match === "ImageBevel") {
             comp.layers.addSolid([0.025, 0.035, 0.055], "Background", 512, 512, 1, 1);
             var bevelSource = app.project.items.addComp("CATPREVIEW - Image Bevel Source", 512, 512, 1, 1, 30);

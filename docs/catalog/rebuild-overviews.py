@@ -1,4 +1,4 @@
-"""Rebuild Photo/all contact sheets from existing AE-rendered preview PNGs."""
+"""Rebuild catalog contact sheets from existing AE-rendered preview PNGs."""
 import argparse
 import re
 from pathlib import Path
@@ -9,13 +9,16 @@ PATTERN = re.compile(r'\{ name: "([^"]+)", aod: "[^"]+", slug: "([^"]+)", catego
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--font",type=Path,help="Optional TrueType/OpenType font")
+    parser.add_argument("--category", action="append", choices=["P", "A", "D", "G", "ALL"], help="Overview to rebuild. Repeat for multiple overviews.")
     args=parser.parse_args()
     candidates=[args.font,Path("C:/Windows/Fonts/segoeui.ttf"),Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")]
     font_path=next((p for p in candidates if p and p.exists()),None)
     if font_path is None: raise SystemExit("Specify an available font with --font")
     entries=PATTERN.findall((ROOT/"build-catalog.jsx").read_text(encoding="utf-8"))
     if not entries: raise SystemExit("Catalog entries not found")
-    for category,filename in [("P","photo.png"),("ALL","all-effects.png")]:
+    filenames = {"P": "photo.png", "A": "anime.png", "D": "map-data.png", "G": "generator.png", "ALL": "all-effects.png"}
+    for category in args.category or ["P", "ALL"]:
+        filename = filenames[category]
         selected=[e for e in entries if category=="ALL" or e[2]==category]
         columns=min(4,len(selected)); rows=(len(selected)+columns-1)//columns
         image=Image.new("RGB",(600*columns,600*rows),(4,5,8)); draw=ImageDraw.Draw(image)
