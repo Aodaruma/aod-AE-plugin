@@ -4,8 +4,8 @@ use ae::Error;
 use ae::pf::*;
 use utils::ToPixel;
 use utils::image::{
-    SampleEdge, finite_or, luma, read_layer, sample_bilinear, sample_nearest, sanitize_pixel,
-    unpremultiplied_rgb,
+    SampleEdge, TRANSPARENT, finite_or, luma, read_layer, sample_bilinear, sample_nearest,
+    sanitize_pixel, unpremultiplied_rgb,
 };
 
 use crate::glass::{
@@ -161,17 +161,14 @@ pub(crate) fn read_settings(
             .to_radians(),
             roundness: slider(params, Params::Roundness, 50.0).clamp(0.0, 100.0) * 0.01,
             ring_width: slider(params, Params::RingWidth, 25.0).clamp(1.0, 100.0) * 0.01,
-            facet_size: slider(params, Params::FacetSize, 48.0).max(1.0),
-            facet_amount: slider(params, Params::FacetAmount, 100.0).clamp(0.0, 100.0) * 0.01,
-            facet_jitter: slider(params, Params::FacetJitter, 75.0).clamp(0.0, 100.0) * 0.01,
-            crack_width: slider(params, Params::CrackWidth, 2.0).max(0.0),
-            crack_depth: slider(params, Params::CrackDepth, 90.0).clamp(0.0, 100.0) * 0.01,
-            radial_cracks: integer_slider(params, Params::RadialCracks, 18).clamp(3, 96) as u32,
-            crack_branching: slider(params, Params::CrackBranching, 55.0).clamp(0.0, 100.0) * 0.01,
-            crack_jitter: slider(params, Params::CrackJitter, 45.0).clamp(0.0, 100.0) * 0.01,
-            stress_rings: integer_slider(params, Params::StressRings, 6).clamp(0, 32) as u32,
-            ring_jitter: slider(params, Params::RingJitter, 35.0).clamp(0.0, 100.0) * 0.01,
-            impact_falloff: slider(params, Params::ImpactFalloff, 20.0).clamp(0.0, 100.0) * 0.01,
+            shard_size: slider(params, Params::ShardSize, 96.0).max(12.0),
+            crack_width: if params.get(Params::ShowCracks)?.as_checkbox()?.value() {
+                slider(params, Params::CrackWidth, 1.5).max(0.0)
+            } else {
+                0.0
+            },
+            impact_strength: slider(params, Params::ImpactStrength, 60.0).clamp(0.0, 100.0) * 0.01,
+            thickness: slider(params, Params::GlassThickness, 40.0).clamp(0.0, 100.0) * 0.01,
             seed: slider(params, Params::Seed, 1.0).round().max(0.0) as u32,
         },
         height_strength: slider(params, Params::HeightStrength, 100.0),
@@ -215,8 +212,19 @@ pub(crate) fn render(
     let origin_y = output_origin[1];
     let out_world_type = out_layer.world_type();
     let custom_map = maps.custom.as_ref();
-    let prepared_procedural = (settings.height_source == HeightSource::Procedural)
-        .then(|| PreparedProcedural::new(settings.procedural));
+    let bypass = settings.debug == DebugView::Final && settings.mix == 0.;
+    let prepared_procedural =
+        (!bypass && settings.height_source == HeightSource::Procedural).then(|| {
+            PreparedProcedural::prepare(
+                settings.procedural,
+                [
+                    (origin_x - 1.) / settings.downsample[0],
+                    (origin_y - 1.) / settings.downsample[1],
+                    (origin_x + width as f32) / settings.downsample[0],
+                    (origin_y + height as f32) / settings.downsample[1],
+                ],
+            )
+        });
     let context = HeightContext {
         source: &source,
         custom_map,
@@ -229,19 +237,11 @@ pub(crate) fn render(
         let global_x = (x as f32 + origin_x) / settings.downsample[0];
         let global_y = (y as f32 + origin_y) / settings.downsample[1];
         let output = match settings.debug {
-            DebugView::Final => {
-                let normal = context.normal(global_x, global_y);
-                let base = context.source_sample(global_x, global_y);
-                refracted_pixel(
-                    [global_x, global_y],
-                    normal,
-                    base,
-                    &source,
-                    settings,
-                    optics.expect("final view prepares optics"),
-                    &spectral_bands,
-                )
-            }
+            DebugView::Final => context.final_pixel(
+                [global_x, global_y],
+                optics.expect("final view prepares optics"),
+                &spectral_bands,
+            ),
             DebugView::Height => opaque_gray(context.height_sample(global_x, global_y).value),
             DebugView::Normal => {
                 let normal = context.normal(global_x, global_y);
@@ -272,7 +272,7 @@ pub(crate) fn render(
                 }
             }
         };
-        let output = sanitize_associated(output, settings.clamp_32 || !is_f32(out_world_type));
+        let output = sanitize_output(output, out_world_type, settings.clamp_32);
         match out_world_type {
             ae::aegp::WorldType::U8 => destination.set_from_u8(output.to_pixel8()),
             ae::aegp::WorldType::U15 => destination.set_from_u16(output.to_pixel16()),
@@ -293,6 +293,103 @@ struct HeightContext<'a> {
 }
 
 impl HeightContext<'_> {
+    fn final_pixel(
+        &self,
+        position: [f32; 2],
+        optics: OpticalCalibration,
+        spectral_bands: &[SpectralBand],
+    ) -> PixelF32 {
+        let settings = self.settings;
+        let [x, y] = position;
+        if settings.mix == 0. {
+            // Sample the original pixel without a bilinear round trip at
+            // fractional preview scales or unpremultiplying hidden color.
+            return self.source.sample(
+                x * settings.downsample[0],
+                y * settings.downsample[1],
+                Sampling::Nearest,
+                settings.edge,
+            );
+        }
+        let base = self.source_sample(x, y);
+        let refracted = if settings.height_strength != 0.0
+            && (settings.refraction != 0.0 || !spectral_bands.is_empty())
+        {
+            self.supersampled_refraction(position, optics, spectral_bands)
+        } else {
+            self.refracted_sample(position, self.normal(x, y), optics, spectral_bands)
+        };
+        composite_refracted(base, refracted, settings.mix, settings.preserve_alpha)
+    }
+
+    fn supersampled_refraction(
+        &self,
+        [x, y]: [f32; 2],
+        optics: OpticalCalibration,
+        spectral_bands: &[SpectralBand],
+    ) -> PixelF32 {
+        // Sample one output pixel's footprint, including at reduced preview resolutions.
+        let dx = 0.25 / self.settings.downsample[0];
+        let dy = 0.25 / self.settings.downsample[1];
+        let positions = [
+            [x - dx, y - dy],
+            [x + dx, y - dy],
+            [x - dx, y + dy],
+            [x + dx, y + dy],
+        ];
+        let normals = positions.map(|[sx, sy]| self.normal(sx, sy));
+        // A planar shard translates the footprint rigidly. Bilinear filtering
+        // already samples that footprint; only split rays at changes of slope.
+        if normals.iter().all(|normal| *normal == normals[0]) {
+            let fractured = self.settings.height_source == HeightSource::Procedural
+                && matches!(
+                    self.settings.procedural.shape,
+                    Shape::Shards | Shape::ImpactGlass
+                );
+            if normals[0][0] == 0.0 && normals[0][1] == 0.0 {
+                if fractured {
+                    return self.source_sample(x, y);
+                }
+                return self.refracted_sample([x, y], normals[0], optics, spectral_bands);
+            }
+            if fractured && self.settings.sampling == Sampling::Bilinear {
+                return self.refracted_sample([x, y], normals[0], optics, spectral_bands);
+            }
+        }
+        let mut result = TRANSPARENT;
+        for (position, normal) in positions.into_iter().zip(normals) {
+            let sample = self.refracted_sample(position, normal, optics, spectral_bands);
+            result.alpha += sample.alpha * 0.25;
+            result.red += sample.red * 0.25;
+            result.green += sample.green * 0.25;
+            result.blue += sample.blue * 0.25;
+        }
+        result
+    }
+
+    fn refracted_sample(
+        &self,
+        [x, y]: [f32; 2],
+        normal: [f32; 3],
+        optics: OpticalCalibration,
+        spectral_bands: &[SpectralBand],
+    ) -> PixelF32 {
+        let settings = self.settings;
+        let (rgb, alpha) = if spectral_bands.is_empty() {
+            let offset = reference_refraction_offset(normal, settings.refraction, optics);
+            let sample = displaced_sample(self.source, x, y, offset, settings);
+            (unpremultiplied_rgb(sample), sample.alpha.clamp(0.0, 1.0))
+        } else {
+            spectral_refraction(x, y, normal, self.source, settings, optics, spectral_bands)
+        };
+        PixelF32 {
+            alpha,
+            red: rgb[0] * alpha,
+            green: rgb[1] * alpha,
+            blue: rgb[2] * alpha,
+        }
+    }
+
     fn source_sample(&self, x: f32, y: f32) -> PixelF32 {
         self.source.sample(
             x * self.settings.downsample[0],
@@ -351,6 +448,11 @@ impl HeightContext<'_> {
     }
 
     fn normal(&self, x: f32, y: f32) -> [f32; 3] {
+        if let Some(prepared) = &self.prepared_procedural
+            && let Some(slope) = prepared.shard_slope(x, y, self.settings.height_strength)
+        {
+            return surface_normal(slope);
+        }
         let slope = central_difference(
             x,
             y,
@@ -365,7 +467,7 @@ impl HeightContext<'_> {
         if self.settings.height_source != HeightSource::Procedural
             || !matches!(
                 self.settings.procedural.shape,
-                Shape::Facets | Shape::Shards | Shape::ImpactGlass
+                Shape::Shards | Shape::ImpactGlass
             )
         {
             return 0;
@@ -389,39 +491,6 @@ fn prepare_render_optics(settings: Settings) -> (Option<OpticalCalibration>, Vec
     (optics, spectral_bands)
 }
 
-fn refracted_pixel(
-    position: [f32; 2],
-    normal: [f32; 3],
-    base: PixelF32,
-    source: &LayerBuffer,
-    settings: Settings,
-    optics: OpticalCalibration,
-    spectral_bands: &[SpectralBand],
-) -> PixelF32 {
-    let (refracted_rgb, refracted_alpha) = if spectral_bands.is_empty() {
-        let offset = reference_refraction_offset(normal, settings.refraction, optics);
-        let sample = displaced_sample(source, position[0], position[1], offset, settings);
-        (unpremultiplied_rgb(sample), sample.alpha.clamp(0.0, 1.0))
-    } else {
-        spectral_refraction(
-            position[0],
-            position[1],
-            normal,
-            source,
-            settings,
-            optics,
-            spectral_bands,
-        )
-    };
-    let refracted = PixelF32 {
-        alpha: refracted_alpha,
-        red: refracted_rgb[0] * refracted_alpha,
-        green: refracted_rgb[1] * refracted_alpha,
-        blue: refracted_rgb[2] * refracted_alpha,
-    };
-    composite_refracted(base, refracted, settings.mix, settings.preserve_alpha)
-}
-
 /// Integrates the CIE 1931 observer response across the visible range. Every
 /// wavelength follows its own BK7 Sellmeier index through the same Snell ray
 /// calculation, rather than moving three independent RGB copies.
@@ -436,6 +505,7 @@ fn spectral_refraction(
 ) -> ([f32; 3], f32) {
     let mut rgb_sum = [0.0_f32; 3];
     let mut rgb_weight = [0.0_f32; 3];
+    let mut visible_rgb = [0.0_f32; 3];
     let mut alpha_sum = 0.0_f32;
     let mut alpha_weight = 0.0_f32;
     let reference_ray = refracted_screen_slope(normal, optics.reference_index);
@@ -452,19 +522,27 @@ fn spectral_refraction(
         );
         let sample = displaced_sample(source, x, y, offset, settings);
         let rgb = unpremultiplied_rgb(sample);
+        let alpha = sample.alpha.clamp(0.0, 1.0);
+        let coverage = alpha * band.luminance_response;
         for channel in 0..3 {
-            rgb_sum[channel] += rgb[channel] * band.rgb_response[channel];
-            rgb_weight[channel] += band.rgb_response[channel];
+            let weight = alpha * band.rgb_response[channel];
+            rgb_sum[channel] += rgb[channel] * weight;
+            rgb_weight[channel] += weight;
+            visible_rgb[channel] += rgb[channel] * coverage;
         }
-        alpha_sum += sample.alpha.clamp(0.0, 1.0) * band.luminance_response;
+        alpha_sum += coverage;
         alpha_weight += band.luminance_response;
     }
 
-    let rgb = [
-        rgb_sum[0] / rgb_weight[0].max(1.0e-8),
-        rgb_sum[1] / rgb_weight[1].max(1.0e-8),
-        rgb_sum[2] / rgb_weight[2].max(1.0e-8),
-    ];
+    // A channel may have no response at any of the remaining visible
+    // wavelengths. Recover that channel from the visible samples, not black.
+    let rgb = [0, 1, 2].map(|i| {
+        if rgb_weight[i] > 1.0e-8 {
+            rgb_sum[i] / rgb_weight[i]
+        } else {
+            visible_rgb[i] / alpha_sum.max(1.0e-8)
+        }
+    });
     (rgb, alpha_sum / alpha_weight.max(1.0e-8))
 }
 
@@ -496,7 +574,16 @@ fn effective_spectral_steps(settings: Settings, optics: OpticalCalibration) -> u
         settings.refraction,
         settings.dispersion,
         settings.height_strength,
-        settings.normal_radius,
+        if settings.height_source == HeightSource::Procedural
+            && matches!(
+                settings.procedural.shape,
+                Shape::Shards | Shape::ImpactGlass
+            )
+        {
+            1.0
+        } else {
+            settings.normal_radius
+        },
         settings.downsample,
         settings.sampling,
         optics,
@@ -697,6 +784,11 @@ fn composite_refracted(
     let base_alpha = finite_or(base.alpha, 0.0).clamp(0.0, 1.0);
     let refracted_alpha = finite_or(refracted.alpha, 0.0).clamp(0.0, 1.0);
     if preserve_alpha {
+        // Match unpremultiplied_rgb's threshold: a transparent ray has no
+        // color to place inside the preserved matte. Opaque black is valid.
+        if refracted_alpha <= 1.0e-6 {
+            return base;
+        }
         let base_rgb = unpremultiplied_rgb(base);
         let refracted_rgb = unpremultiplied_rgb(refracted);
         let rgb = [
@@ -764,14 +856,10 @@ fn opaque_gray(value: f32) -> PixelF32 {
     }
 }
 
-fn sanitize_associated(pixel: PixelF32, clamp_rgb: bool) -> PixelF32 {
-    let mut pixel = sanitize_pixel(pixel, false);
-    if clamp_rgb {
-        pixel.red = pixel.red.clamp(0.0, pixel.alpha);
-        pixel.green = pixel.green.clamp(0.0, pixel.alpha);
-        pixel.blue = pixel.blue.clamp(0.0, pixel.alpha);
-    }
-    pixel
+fn sanitize_output(pixel: PixelF32, world: ae::aegp::WorldType, clamp_32: bool) -> PixelF32 {
+    // RGB can exceed alpha in AE. Limit the channel range, not the matte.
+    let float = matches!(world, ae::aegp::WorldType::F32 | ae::aegp::WorldType::None);
+    sanitize_pixel(pixel, clamp_32 || !float)
 }
 
 fn scaled_coordinate(
@@ -853,9 +941,8 @@ pub(crate) fn shape(value: i32) -> Shape {
         2 => Shape::RoundedRectangle,
         3 => Shape::Diamond,
         4 => Shape::Ring,
-        5 => Shape::Facets,
-        6 => Shape::Shards,
-        7 => Shape::ImpactGlass,
+        5 => Shape::Shards,
+        6 => Shape::ImpactGlass,
         _ => Shape::Sphere,
     }
 }
@@ -906,10 +993,6 @@ fn debug_view(value: i32) -> DebugView {
     }
 }
 
-fn is_f32(world: ae::aegp::WorldType) -> bool {
-    matches!(world, ae::aegp::WorldType::F32 | ae::aegp::WorldType::None)
-}
-
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -949,17 +1032,10 @@ mod tests {
                 rotation: 0.0,
                 roundness: 0.5,
                 ring_width: 0.25,
-                facet_size: 4.0,
-                facet_amount: 1.0,
-                facet_jitter: 0.75,
-                crack_width: 1.0,
-                crack_depth: 0.9,
-                radial_cracks: 18,
-                crack_branching: 0.55,
-                crack_jitter: 0.45,
-                stress_rings: 6,
-                ring_jitter: 0.35,
-                impact_falloff: 0.2,
+                shard_size: 48.0,
+                crack_width: 1.5,
+                impact_strength: 0.6,
+                thickness: 0.4,
                 seed: 1,
             },
             height_strength: 100.0,
@@ -997,6 +1073,243 @@ mod tests {
             height: 6,
             origin: [0.0, 0.0],
         }
+    }
+
+    #[test]
+    fn antialias_blends_refracted_subpixels_at_reduced_resolution() {
+        let mut source = test_source();
+        for row in source.pixels.chunks_exact_mut(source.width) {
+            row[..3].fill(PixelF32 {
+                alpha: 0.25,
+                red: 0.25,
+                ..TRANSPARENT
+            });
+            row[3..].fill(PixelF32 {
+                alpha: 1.0,
+                blue: 1.0,
+                ..TRANSPARENT
+            });
+        }
+        let optics = OpticalCalibration::bk7();
+        for dispersion in [0.0, 0.05] {
+            let mut settings = test_settings(dispersion);
+            settings.height_source = HeightSource::InputAlpha;
+            settings.height_strength = 2.0;
+            settings.normal_radius = 0.75;
+            settings.refraction = 2.0;
+            settings.sampling = Sampling::Nearest;
+            settings.downsample = [0.5, 1.0];
+            let bands = build_spectral_bands(settings, optics);
+            let mut context = HeightContext {
+                source: &source,
+                custom_map: None,
+                settings,
+                prepared_procedural: None,
+            };
+
+            // The center ray stays red; only the right two subpixels reach the blue side.
+            let position = [4.0, 2.0];
+            let center = context.refracted_sample(
+                position,
+                context.normal(position[0], position[1]),
+                optics,
+                &bands,
+            );
+            assert_eq!(center.alpha, 0.25);
+            assert_eq!(center.blue, 0.0);
+
+            let blended = context.final_pixel(position, optics, &bands);
+            assert!((blended.alpha - 0.625).abs() < 1.0e-6);
+            assert!((blended.red - 0.125).abs() < 1.0e-6);
+            assert!((blended.blue - 0.5).abs() < 1.0e-6);
+
+            context.settings.preserve_alpha = true;
+            let preserved = context.final_pixel(position, optics, &bands);
+            assert_eq!(preserved.alpha, center.alpha);
+            assert!((preserved.red - 0.05).abs() < 1.0e-6);
+            assert!((preserved.blue - 0.2).abs() < 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn mix_zero_keeps_rgb_above_alpha_in_ae_integer_worlds() {
+        use ae::aegp::WorldType;
+        let mut source = test_source();
+        for [red, green, blue, alpha] in [[255, 255, 255, 105], [235, 70, 30, 130], [85, 100, 2, 0]]
+        {
+            let input = ae::sys::PF_Pixel {
+                red,
+                green,
+                blue,
+                alpha,
+            };
+            for (world, pixel) in [
+                (WorldType::U8, input.to_pixel32()),
+                (WorldType::U15, input.to_pixel16().to_pixel32()),
+            ] {
+                source.pixels[2] = pixel;
+                for preserve in [false, true] {
+                    let mut settings = test_settings(2.);
+                    settings.procedural.shape = Shape::Shards;
+                    settings.mix = 0.;
+                    settings.preserve_alpha = preserve;
+                    settings.downsample = [1. / 3., 1. / 3.];
+                    let context = HeightContext {
+                        source: &source,
+                        custom_map: None,
+                        settings,
+                        prepared_procedural: None,
+                    };
+                    let (optics, bands) = prepare_render_optics(settings);
+                    let output = context.final_pixel([6., 0.], optics.unwrap(), &bands);
+                    let stored = sanitize_output(output, world, false);
+                    let actual = match world {
+                        WorldType::U8 => stored.to_pixel8().to_pixel32(),
+                        _ => stored.to_pixel16().to_pixel32(),
+                    };
+                    assert_eq!(
+                        [actual.red, actual.green, actual.blue, actual.alpha],
+                        [pixel.red, pixel.green, pixel.blue, pixel.alpha]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn transparent_fallback_preserves_hdr_until_explicit_clamping() {
+        let base = PixelF32 {
+            alpha: 0.25,
+            red: 1.75,
+            green: 0.75,
+            blue: -0.2,
+        };
+        let output = composite_refracted(base, TRANSPARENT, 1., true);
+        let float = sanitize_output(output, ae::aegp::WorldType::F32, false);
+        assert_eq!(
+            [float.red, float.green, float.blue, float.alpha],
+            [1.75, 0.75, -0.2, 0.25]
+        );
+        let clamped = sanitize_output(output, ae::aegp::WorldType::F32, true);
+        assert_eq!(
+            [clamped.red, clamped.green, clamped.blue, clamped.alpha],
+            [1., 0.75, 0., 0.25]
+        );
+    }
+
+    #[test]
+    fn refracted_mattes_preserve_color_only_when_the_destination_is_missing() {
+        let optics = OpticalCalibration::bk7();
+        let base = PixelF32 {
+            alpha: 0.5,
+            red: 0.75,
+            green: 0.25,
+            blue: -0.1,
+        };
+        for dispersion in [0., 0.05] {
+            for preserve in [false, true] {
+                for (alpha, color) in [(0., 0.), (0.25, 2.), (1., 0.), (1., -0.5)] {
+                    let mut source = test_source();
+                    let mut map = test_source();
+                    for (i, pixel) in map.pixels.iter_mut().enumerate() {
+                        pixel.alpha = (i % map.width) as f32 / 8.;
+                    }
+                    for row in source.pixels.chunks_exact_mut(source.width) {
+                        row[2] = base;
+                        row[4] = PixelF32 {
+                            alpha,
+                            red: alpha * color,
+                            ..TRANSPARENT
+                        };
+                    }
+                    let mut settings = test_settings(dispersion);
+                    settings.height_source = HeightSource::CustomMap;
+                    settings.map_channel = MapChannel::Alpha;
+                    settings.height_strength = 8.;
+                    settings.refraction = 2.;
+                    settings.sampling = Sampling::Nearest;
+                    settings.preserve_alpha = preserve;
+                    let context = HeightContext {
+                        source: &source,
+                        custom_map: Some(&map),
+                        settings,
+                        prepared_procedural: None,
+                    };
+                    let bands = build_spectral_bands(settings, optics);
+                    let output = context.final_pixel([2., 2.], optics, &bands);
+                    let expected_alpha = if preserve { base.alpha } else { alpha };
+                    assert!((output.alpha - expected_alpha).abs() < 1e-6);
+                    if preserve && alpha == 0. {
+                        assert_eq!(
+                            [output.red, output.green, output.blue],
+                            [base.red, base.green, base.blue]
+                        );
+                    } else {
+                        assert!((output.red - color * expected_alpha).abs() < 1e-6);
+                        assert_eq!([output.green, output.blue], [0., 0.]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spectral_color_uses_visible_coverage_without_changing_displaced_alpha() {
+        let optics = OpticalCalibration::bk7();
+        let normal = surface_normal([-1., 0.]);
+        let mut settings = test_settings(2.);
+        settings.refraction = 0.;
+        settings.sampling = Sampling::Nearest;
+        // Calibrated rays land at x=1 and x=3. Only the second sees blue.
+        let bands = [
+            SpectralBand {
+                refractive_index: optics.reference_index,
+                rgb_response: [1., 1., 0.],
+                luminance_response: 1.,
+            },
+            SpectralBand {
+                refractive_index: bk7_refractive_index(380.),
+                rgb_response: [1., 1., 1.],
+                luminance_response: 1.,
+            },
+        ];
+        let mut source = test_source();
+        source.pixels[1] = PixelF32 {
+            alpha: 0.5,
+            red: 1.,
+            green: 0.25,
+            blue: 0.125,
+        };
+        source.pixels[3] = TRANSPARENT;
+        let sample = |source: &LayerBuffer| {
+            spectral_refraction(1., 0., normal, source, settings, optics, &bands)
+        };
+        assert_eq!(sample(&source), ([2., 0.5, 0.25], 0.25));
+        source.pixels[3] = PixelF32 {
+            alpha: 1.,
+            ..TRANSPARENT
+        };
+        assert_eq!(sample(&source), ([2. / 3., 1. / 6., 0.], 0.75));
+    }
+
+    #[test]
+    fn antialias_preserves_flat_regions_at_transparent_layer_edges() {
+        let source = test_source();
+        let mut settings = test_settings(2.0);
+        settings.edge = EdgeMode::Transparent;
+        settings.procedural.center = [100.0, 100.0];
+        let context = HeightContext {
+            source: &source,
+            custom_map: None,
+            settings,
+            prepared_procedural: Some(PreparedProcedural::new(settings.procedural)),
+        };
+        let optics = OpticalCalibration::bk7();
+        let bands = build_spectral_bands(settings, optics);
+        let center = context.refracted_sample([0.0, 1.0], [0.0, 0.0, 1.0], optics, &bands);
+        let antialiased = context.final_pixel([0.0, 1.0], optics, &bands);
+        assert_eq!(antialiased.alpha, center.alpha);
+        assert_eq!(antialiased.green, center.green);
     }
 
     fn legacy_wavelength_refraction_offset(
@@ -1058,11 +1371,14 @@ mod tests {
     }
 
     #[test]
-    fn shared_reference_ray_preserves_legacy_spectral_result_bitwise() {
+    fn shared_reference_ray_preserves_opaque_spectral_result_bitwise() {
         let settings = test_settings(4.75);
         let optics = OpticalCalibration::bk7();
         let bands = build_spectral_bands(settings, optics);
-        let source = test_source();
+        let mut source = test_source();
+        for pixel in &mut source.pixels {
+            pixel.alpha = 1.;
+        }
         for slope in [[-1.25, 0.4], [0.0, 0.0], [0.35, -2.0]] {
             let normal = surface_normal(slope);
             let expected =
@@ -1233,13 +1549,6 @@ mod tests {
             wavelength_refraction_offset(normal, 40.0, 5.0, bk7_refractive_index(780.0), optics);
         assert!((blue[0] - reference[0] - 5.0).abs() < 1.0e-4);
         assert!(blue[0] > reference[0] && reference[0] > red[0]);
-    }
-
-    #[test]
-    fn legacy_shape_popup_indices_remain_stable() {
-        assert_eq!(shape(5), Shape::Facets);
-        assert_eq!(shape(6), Shape::Shards);
-        assert_eq!(shape(7), Shape::ImpactGlass);
     }
 
     #[test]

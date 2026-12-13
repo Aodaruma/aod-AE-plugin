@@ -329,25 +329,16 @@
             setProperty(effect, "Blur Radius", 12);
         } else if (item.match === "GlassDisplace") {
             setProperty(effect, "Height Source", 1);
-            setProperty(effect, "Shape", 7);
-            setProperty(effect, "Size / Impact Diameter (px)", 390.0);
-            setProperty(effect, "Cell Size (px)", 54.0);
-            setProperty(effect, "Facet Relief (%)", 100.0);
-            setProperty(effect, "Cell Irregularity (%)", 72.0);
-            setProperty(effect, "Crack Width (px)", 2.2);
-            setProperty(effect, "Crack Depth (%)", 94.0);
-            setProperty(effect, "Radial Cracks", 22);
-            setProperty(effect, "Branching (%)", 68.0);
-            setProperty(effect, "Crack Jitter (%)", 52.0);
-            setProperty(effect, "Stress Rings", 7);
-            setProperty(effect, "Normal Strength", 132.0);
-            setProperty(effect, "Normal Radius (px)", 1.35);
-            setProperty(effect, "Refraction (px)", 58.0);
-            setProperty(effect, "Chromatic Dispersion (px)", 6.0);
-            setProperty(effect, "Spectral Steps (Manual)", 12);
-            setProperty(effect, "Auto Spectral Steps", 1);
-            setProperty(effect, "Sampling", 2);
-            setProperty(effect, "Edge", 2);
+            setProperty(effect, "Shape", 6);
+            setProperty(effect, "Center", [350.940383911133, 292.450317382812]);
+            setProperty(effect, "Size / Impact Diameter (px)", 2160.0);
+            setProperty(effect, "Rotation", -2.0);
+            setProperty(effect, "Impact Strength (%)", 60.0);
+            setProperty(effect, "Glass Thickness (%)", 40.0);
+            setProperty(effect, "Show Cracks", 1);
+            setProperty(effect, "Crack Width (px)", 1.5);
+            setProperty(effect, "Refraction (px)", 32.0);
+            setProperty(effect, "Chromatic Dispersion (px)", 35.0);
         } else if (item.match === "ImageCalculate") {
             setProperty(effect, "Operation", 3);
             setProperty(effect, "Input B (Operand)", 1);

@@ -180,12 +180,14 @@ k-means／g-means系のクラスタリングで画像の色数を減らします
 ### パラメーター
 
 - `Height Source`、`Custom Map Layer`、`Map Channel/Black/White/Invert`: 手続き形状、入力画像、別レイヤーから高さ場を選択します。
-- `Shape`、`Center`、`Size/Aspect/Rotation`: 基本形状、全画面Facet／Fractured Field、中心衝撃型Impact Glassを設定します。
-- `Cell Size/Relief/Irregularity`、`Crack Width/Depth`、`Radial Cracks/Branching/Stress Rings`: セル面と放射亀裂・分岐・応力リングを調整します。
-- `Normal Strength/Radius`、`Refraction`: 高さ勾配から界面法線を作り、Snellの法則に基づく屈折変位を設定します。
-- `Chromatic Dispersion`、`Auto Spectral Steps`、`Spectral Steps (Manual)`: N-BK7相当の波長依存屈折率とCIE 1931応答を使う色分散の強さ・積分精度を設定します。自動時は手動段数が無効になります。
-- `Sampling`、`Edge`、`Mix`、`Preserve Input Alpha`: 補間、画像外処理、最終合成を制御します。
-- `View`、`Clamp (32bpc)`: Final、Height、Normal、Displacement、Facet IDの確認出力と範囲を切り替えます。
+- `Shape`、`Center`、`Size / Impact Diameter (px)`、`Aspect`、`Rotation`: 基本形状、全画面の Broken Glass、指定位置から放射状に割れる Impact Glass を選び、位置や向きを調整します。
+- `Shard Size (px)`、`Seed`: Broken Glass の破片の大きさと、割れ模様の乱数を設定します。両方の割れ形状で `Show Cracks` をオフにすると破片の位置と傾きを保ったまま縁の屈折だけが消えます。オンでは `Crack Width (px)` で縁の幅を調整できます。
+- `Impact Strength (%)`、`Glass Thickness (%)`: Impact Glass の衝撃を強めると放射状のひびが伸び、枝が開いて弧が増えます。厚みを上げると広がりが抑えられ、弧の間隔が広がります。どちらも割れ方を調整する相対値で、`Seed` を固定するとアニメーション中も主亀裂の向きが保たれます。
+- `Normal Strength`、`Normal Radius (px)`、`Refraction (px)`: 破片は面と縁の傾き、基本形状と画像マップは指定半径の高さ勾配から法線を求め、Snell の法則に基づく屈折変位を設定します。
+- `Chromatic Dispersion`、`Auto Spectral Steps`、`Spectral Steps (Manual)`: N-BK7相当の波長依存屈折率とCIE 1931応答を使う色分散の強さ・積分精度を設定します。分散がゼロなら詳細グループ、自動時は手動段数を非表示にします。
+- `Sampling`、`Edge`、`Mix`、`Preserve Input Alpha`: 補間、画像外処理、最終合成を制御します。入力アルファを保持すると、屈折先が完全に透明な場合は元の画素色を使います。色分散では各波長の透明度を色の重みに反映します。
+- Final 表示ではアンチエイリアスが常に有効です。画素内の4点で法線を調べ、傾きが変わる境界では4点の屈折結果を合成します。
+- `View`、`Clamp (32bpc)`: Final、Height、Normal、Displacement、Shard ID の確認出力と範囲を切り替えます。割れ形状の Height は破片と溝を見分ける相対的な凹凸表示（Relative Relief）です。この画像の勾配から実際の法線は再現できないため、屈折に使う面の向きは Normal で確認します。
 
 ## AOD_ImageCalculate
 
