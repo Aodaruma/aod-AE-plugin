@@ -20,9 +20,10 @@ pub(crate) enum Params {
     Rotation,
     Roundness,
     RingWidth,
-    FacetSize,
-    FacetAmount,
-    FacetJitter,
+    ShardSize,
+    ImpactStrength,
+    GlassThickness,
+    ShowCracks,
     CrackWidth,
     Seed,
     GeometryEnd,
@@ -40,21 +41,8 @@ pub(crate) enum Params {
     Debug,
     Clamp32,
     OutputEnd,
-    // New controls are intentionally appended after every v0.1 parameter.
-    // AE persists effects by parameter index, so inserting them above would
-    // reinterpret existing projects.
-    FractureStart,
-    CrackDepth,
-    RadialCracks,
-    CrackBranching,
-    CrackJitter,
-    StressRings,
-    RingJitter,
-    ImpactFalloff,
-    FractureEnd,
     SpectralStart,
     DispersionSteps,
-    // Appended after the v0.2 spectral step control to preserve its index.
     AutoSpectralSteps,
     SpectralEnd,
 }
@@ -85,8 +73,7 @@ pub(crate) fn setup(params: &mut ae::Parameters<Params>) -> Result<(), Error> {
                         "Rounded Rectangle",
                         "Diamond",
                         "Ring",
-                        "Facet Field",
-                        "Fractured Field",
+                        "Broken Glass",
                         "Impact Glass",
                     ]);
                     d.set_default(1);
@@ -216,22 +203,22 @@ pub(crate) fn setup(params: &mut ae::Parameters<Params>) -> Result<(), Error> {
                 ae::ParamUIFlags::INVISIBLE,
             )?;
             params.add_with_flags(
-                Params::FacetSize,
-                "Cell Size (px)",
+                Params::ShardSize,
+                "Shard Size (px)",
                 FloatSliderDef::setup(|d| {
-                    d.set_valid_min(1.0);
+                    d.set_valid_min(12.0);
                     d.set_valid_max(4096.0);
-                    d.set_slider_min(2.0);
-                    d.set_slider_max(256.0);
-                    d.set_default(48.0);
+                    d.set_slider_min(12.0);
+                    d.set_slider_max(512.0);
+                    d.set_default(96.0);
                     d.set_precision(1);
                 }),
                 ae::ParamFlag::empty(),
                 ae::ParamUIFlags::INVISIBLE,
             )?;
             for (id, name, default) in [
-                (Params::FacetAmount, "Facet Relief (%)", 100.0),
-                (Params::FacetJitter, "Cell Irregularity (%)", 75.0),
+                (Params::ImpactStrength, "Impact Strength (%)", 60.0),
+                (Params::GlassThickness, "Glass Thickness (%)", 40.0),
             ] {
                 params.add_with_flags(
                     id,
@@ -249,14 +236,23 @@ pub(crate) fn setup(params: &mut ae::Parameters<Params>) -> Result<(), Error> {
                 )?;
             }
             params.add_with_flags(
+                Params::ShowCracks,
+                "Show Cracks",
+                CheckBoxDef::setup(|d| {
+                    d.set_default(true);
+                }),
+                ae::ParamFlag::SUPERVISE,
+                ae::ParamUIFlags::INVISIBLE,
+            )?;
+            params.add_with_flags(
                 Params::CrackWidth,
                 "Crack Width (px)",
                 FloatSliderDef::setup(|d| {
                     d.set_valid_min(0.0);
-                    d.set_valid_max(512.0);
+                    d.set_valid_max(64.0);
                     d.set_slider_min(0.0);
                     d.set_slider_max(32.0);
-                    d.set_default(2.0);
+                    d.set_default(1.5);
                     d.set_precision(2);
                 }),
                 ae::ParamFlag::empty(),
@@ -385,7 +381,7 @@ pub(crate) fn setup(params: &mut ae::Parameters<Params>) -> Result<(), Error> {
                 Params::Debug,
                 "View",
                 PopupDef::setup(|d| {
-                    d.set_options(&["Final", "Height", "Normal", "Displacement", "Facet ID"]);
+                    d.set_options(&["Final", "Height", "Normal", "Displacement", "Shard ID"]);
                     d.set_default(1);
                 }),
             )?;
@@ -396,97 +392,6 @@ pub(crate) fn setup(params: &mut ae::Parameters<Params>) -> Result<(), Error> {
                     d.set_default(false);
                 }),
             )?;
-            Ok(())
-        },
-    )?;
-
-    // Appended groups keep all legacy parameter indices stable. Their
-    // controls are hidden dynamically unless the selected fracture mode uses
-    // them.
-    params.add_group(
-        Params::FractureStart,
-        Params::FractureEnd,
-        "Fracture Detail",
-        true,
-        |params| {
-            params.add_with_flags(
-                Params::CrackDepth,
-                "Crack Depth (%)",
-                FloatSliderDef::setup(|d| {
-                    d.set_valid_min(0.0);
-                    d.set_valid_max(100.0);
-                    d.set_slider_min(0.0);
-                    d.set_slider_max(100.0);
-                    d.set_default(90.0);
-                    d.set_precision(1);
-                }),
-                ae::ParamFlag::empty(),
-                ae::ParamUIFlags::INVISIBLE,
-            )?;
-            params.add_with_flags(
-                Params::RadialCracks,
-                "Radial Cracks",
-                SliderDef::setup(|d| {
-                    d.set_valid_min(3);
-                    d.set_valid_max(96);
-                    d.set_slider_min(3);
-                    d.set_slider_max(48);
-                    d.set_default(18);
-                }),
-                ae::ParamFlag::empty(),
-                ae::ParamUIFlags::INVISIBLE,
-            )?;
-            for (id, name, default) in [
-                (Params::CrackBranching, "Branching (%)", 55.0),
-                (Params::CrackJitter, "Crack Jitter (%)", 45.0),
-            ] {
-                params.add_with_flags(
-                    id,
-                    name,
-                    FloatSliderDef::setup(|d| {
-                        d.set_valid_min(0.0);
-                        d.set_valid_max(100.0);
-                        d.set_slider_min(0.0);
-                        d.set_slider_max(100.0);
-                        d.set_default(default);
-                        d.set_precision(1);
-                    }),
-                    ae::ParamFlag::empty(),
-                    ae::ParamUIFlags::INVISIBLE,
-                )?;
-            }
-            params.add_with_flags(
-                Params::StressRings,
-                "Stress Rings",
-                SliderDef::setup(|d| {
-                    d.set_valid_min(0);
-                    d.set_valid_max(32);
-                    d.set_slider_min(0);
-                    d.set_slider_max(16);
-                    d.set_default(6);
-                }),
-                ae::ParamFlag::empty(),
-                ae::ParamUIFlags::INVISIBLE,
-            )?;
-            for (id, name, default) in [
-                (Params::RingJitter, "Ring Irregularity (%)", 35.0),
-                (Params::ImpactFalloff, "Impact Edge Falloff (%)", 20.0),
-            ] {
-                params.add_with_flags(
-                    id,
-                    name,
-                    FloatSliderDef::setup(|d| {
-                        d.set_valid_min(0.0);
-                        d.set_valid_max(100.0);
-                        d.set_slider_min(0.0);
-                        d.set_slider_max(100.0);
-                        d.set_default(default);
-                        d.set_precision(1);
-                    }),
-                    ae::ParamFlag::empty(),
-                    ae::ParamUIFlags::INVISIBLE,
-                )?;
-            }
             Ok(())
         },
     )?;

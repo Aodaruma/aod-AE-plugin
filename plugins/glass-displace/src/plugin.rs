@@ -173,6 +173,7 @@ impl AdobePluginGlobal for Plugin {
                     params.type_at(param_index),
                     Params::HeightSource
                         | Params::Shape
+                        | Params::ShowCracks
                         | Params::Dispersion
                         | Params::AutoSpectralSteps
                 ) =>
@@ -208,6 +209,13 @@ impl Plugin {
         let mapped = source != HeightSource::Procedural;
 
         self.toggle(in_data, params, Params::Shape, procedural)?;
+        self.set_group_visible(
+            in_data,
+            params,
+            Params::GeometryStart,
+            Params::GeometryEnd,
+            procedural,
+        )?;
         for id in [Params::MapLayer, Params::MapChannel] {
             self.toggle(in_data, params, id, custom_map)?;
         }
@@ -217,7 +225,7 @@ impl Plugin {
         for id in [Params::Center, Params::Rotation] {
             self.toggle(in_data, params, id, procedural)?;
         }
-        let bounded = procedural && !matches!(shape, Shape::Facets | Shape::Shards);
+        let bounded = procedural && shape != Shape::Shards;
         for id in [Params::Size, Params::Aspect] {
             self.toggle(in_data, params, id, bounded)?;
         }
@@ -233,54 +241,51 @@ impl Plugin {
             Params::RingWidth,
             procedural && shape == Shape::Ring,
         )?;
-        let facets =
-            procedural && matches!(shape, Shape::Facets | Shape::Shards | Shape::ImpactGlass);
-        for id in [
-            Params::FacetSize,
-            Params::FacetAmount,
-            Params::FacetJitter,
-            Params::Seed,
-        ] {
-            self.toggle(in_data, params, id, facets)?;
-        }
-        self.toggle(
-            in_data,
-            params,
-            Params::CrackWidth,
-            procedural && matches!(shape, Shape::Shards | Shape::ImpactGlass),
-        )?;
-        let cracked = procedural && matches!(shape, Shape::Shards | Shape::ImpactGlass);
-        self.toggle(in_data, params, Params::CrackDepth, cracked)?;
         let impact = procedural && shape == Shape::ImpactGlass;
-        for id in [
-            Params::RadialCracks,
-            Params::CrackBranching,
-            Params::CrackJitter,
-            Params::StressRings,
-            Params::RingJitter,
-            Params::ImpactFalloff,
-        ] {
+        let broken = procedural && shape == Shape::Shards;
+        let cracked = broken || impact;
+        self.toggle(in_data, params, Params::ShardSize, broken)?;
+        for id in [Params::ImpactStrength, Params::GlassThickness] {
             self.toggle(in_data, params, id, impact)?;
         }
+        for id in [Params::ShowCracks, Params::Seed] {
+            self.toggle(in_data, params, id, cracked)?;
+        }
+        let show = params.get(Params::ShowCracks)?.as_checkbox()?.value();
+        self.toggle(in_data, params, Params::CrackWidth, cracked && show)?;
+        self.toggle(in_data, params, Params::NormalRadius, !cracked)?;
         let dispersion = params.get(Params::Dispersion)?.as_float_slider()?.value();
         let spectral_active = dispersion.abs() > 1.0e-6;
+        self.set_group_visible(
+            in_data,
+            params,
+            Params::SpectralStart,
+            Params::SpectralEnd,
+            spectral_active,
+        )?;
         let automatic_steps = params
             .get(Params::AutoSpectralSteps)?
             .as_checkbox()?
             .value();
         self.toggle(in_data, params, Params::AutoSpectralSteps, spectral_active)?;
-        // Keep the manual value visible while Auto Spectral Steps is active,
-        // but gray it out so the active source of the step count is explicit.
-        // This is separate from `toggle`: repeatedly enabling and disabling
-        // the same control in one UI update causes unnecessary host redraws.
-        self.set_param_visible(in_data, params, Params::DispersionSteps, spectral_active)?;
-        Self::set_param_ui_flag(
+        self.toggle(
+            in_data,
             params,
             Params::DispersionSteps,
-            ParamUIFlags::DISABLED,
-            !spectral_active || automatic_steps,
-        )?;
-        Ok(())
+            spectral_active && !automatic_steps,
+        )
+    }
+
+    fn set_group_visible(
+        &self,
+        in_data: InData,
+        params: &mut Parameters<Params>,
+        start: Params,
+        end: Params,
+        visible: bool,
+    ) -> Result<(), Error> {
+        self.set_param_visible(in_data, params, start, visible)?;
+        self.set_param_visible(in_data, params, end, visible)
     }
 
     fn toggle(
