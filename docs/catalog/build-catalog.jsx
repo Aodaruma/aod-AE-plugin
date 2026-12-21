@@ -35,6 +35,7 @@
         { name: "Gradient Displace", aod: "AOD_GradientDisplace", slug: "gradient-displace", category: "P", comp: "13 Gradient Displace" },
         { name: "Glass Displace", aod: "AOD_GlassDisplace", slug: "glass-displace", category: "P", match: "GlassDisplace", fresh: true },
         { name: "Image Calculate", aod: "AOD_ImageCalculate", slug: "image-calculate", category: "P", match: "ImageCalculate" },
+        { name: "Image Clip", aod: "AOD_ImageClip", slug: "image-clip", category: "P", match: "ImageClip", fresh: true },
         { name: "Image Pattern", aod: "AOD_ImagePattern", slug: "image-pattern", category: "P", match: "ImagePattern", fresh: true },
         { name: "Image Crypt", aod: "AOD_ImageCrypt", slug: "image-encrypt-decrypt", category: "P", match: "ImageEncryptDecrypt", fresh: true },
         { name: "Image Resize", aod: "AOD_ImageResize", slug: "image-resize", category: "P", match: "ImageResize", fresh: true },
@@ -398,6 +399,11 @@
             setProperty(effect, "Split Overlaps", 0);
             setProperty(effect, "Strip Image Affect (%)", 100.0);
             setProperty(effect, "Edge", 5);
+        } else if (item.match === "ImageClip") {
+            setProperty(effect, "Width (%)", 82);
+            setProperty(effect, "Height (%)", 54);
+            setProperty(effect, "Angle", -24);
+            setProperty(effect, "Feather (px)", 6);
         } else if (item.match === "ImageResize") {
             setProperty(effect, "Mode", 3);
             setProperty(effect, "All %", 100);

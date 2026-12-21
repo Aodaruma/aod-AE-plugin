@@ -1399,6 +1399,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "image_clip"
+version = "0.1.0"
+dependencies = [
+ "after-effects",
+ "chrono",
+ "pipl",
+ "utils",
+]
+
+[[package]]
 name = "image_crypt"
 version = "0.2.0"
 dependencies = [

@@ -246,6 +246,24 @@ Mipmap（既定）、Displacement、縮小画像の再補間によるブラー�
 
 [操作方法・制限](../../plugins/fake-blur/README.md)
 
+## AOD_ImageClip
+
+- **分類:** P：一般写真・連続階調画像
+
+![AOD_ImageClip](assets/previews/image-clip.png)
+
+水平・垂直を独立に指定し、回転できる矩形・帯・直線の片側で画像を切り抜きます。プレビューは幅82%、高さ54%、角度−24°、ぼかし6pxです。
+
+### パラメーター
+
+- `Center`、`Angle`：画像を固定して枠を移動・回転します。
+- `Horizontal`、`Vertical`：軸ごとに有効化し、px／%で指定します。正値は帯の内側、負値は外側を残します。
+- `Half at Zero`：0で片側を残します。オフでは0で完全に閉じます。
+- `Separate`：左右・上下の端からの切り込み量を個別に指定します。
+- `Feather`、`Recenter`、`Anti-alias`：境界のぼかし、切り抜き後の中央配置、境界のアンチエイリアス。
+
+[操作例と単位の基準](../../plugins/image-clip/README.md)
+
 ## AOD_ImageResize
 
 - **分類:** P：一般写真・連続階調画像
